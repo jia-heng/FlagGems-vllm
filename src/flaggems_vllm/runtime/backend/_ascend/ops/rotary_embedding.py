@@ -61,13 +61,20 @@ if HAS_TENSORVIEW:
         rows = tile * BLOCK_T + tl.arange(0, BLOCK_T)
         live = rows < tokens
         pos = tl.load(positions + rows, mask=live, other=0)
-        tl.device_assert(
-            tl.min(tl.where(live, pos, 0), axis=0) >= 0, "negative position id"
-        )
-        tl.device_assert(
-            tl.max(tl.where(live, pos, 0), axis=0) < MAX_POS,
-            "position id out of bound",
-        )
+        # No tl.device_assert here, and the launch below must not pass
+        # debug=True. On CANN 9.1.0 + triton 3.5.1 (FlagTree ascend) a
+        # device assert in this kernel makes the device raise 507035
+        # "vector core execution is abnormal" even when the asserted
+        # condition is a tautology: keeping only `min(pos) >= 0` -- which
+        # cannot be false, since position ids are non-negative and masked
+        # lanes read 0 -- still aborts the process with SIGABRT, while
+        # dropping the asserts and leaving everything else untouched runs
+        # clean. It is not specific to TensorView (the same kernel body
+        # written with plain tl.load/tl.store aborts identically) nor to the
+        # UB budget (halving BLOCK_T changes nothing). Out-of-range ids stay
+        # harmless regardless, because `safe_pos` below clamps them.
+        # Full investigation and a self-contained reproducer:
+        # /data/jianheng/new/log/20261201_applyRotaryPosEmb_deviceAssert507035.log
         columns = tl.arange(0, half)[None, :]
         safe_pos = tl.minimum(tl.maximum(pos, 0), MAX_POS - 1)
         c = tl.load(
@@ -173,7 +180,6 @@ if HAS_TENSORVIEW:
                 HEAD_DIM=head_dim,
                 MAX_POS=cos.shape[0],
                 BLOCK_T=block_t,
-                debug=True,
             )
         return q_out.view(q_shape), k_out.view(k_shape)
 

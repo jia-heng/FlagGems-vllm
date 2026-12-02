@@ -36,18 +36,22 @@ import pytest
 import torch
 
 import flaggems_vllm
-from flaggems_vllm.runtime.backend._ascend.a5.ops import flash_attention_fwd
-from flaggems_vllm.runtime.backend._ascend.a5.ops.flash_attention_bnsd.fa_naive import (
+
+# The A5 ops reach torch_npu._C at import time, and SUPPORTED_DIMS feeds
+# module-level parametrize, so the guard has to come before the import: a
+# skipif cannot save a module that fails to import. Same order as
+# tests/test_swiglu_group_quant.py.
+#
+# Importing torch_npu also registers the npu device and npu_fusion_attention.
+torch_npu = pytest.importorskip("torch_npu")
+_HAS_NPU_FA = hasattr(torch_npu, "npu_fusion_attention")
+
+from flaggems_vllm.runtime.backend._ascend.a5.ops import (  # noqa: E402
+    flash_attention_fwd,
+)
+from flaggems_vllm.runtime.backend._ascend.a5.ops.flash_attention_bnsd.fa_naive import (  # noqa: E402
     SUPPORTED_DIMS,
 )
-
-try:
-    import torch_npu  # noqa: F401  registers npu device + npu_fusion_attention
-
-    _HAS_NPU_FA = hasattr(torch_npu, "npu_fusion_attention")
-except ImportError:  # pragma: no cover - non-Ascend host
-    torch_npu = None
-    _HAS_NPU_FA = False
 
 device = flaggems_vllm.device
 
